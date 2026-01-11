@@ -1,0 +1,11 @@
+version: "2"
+authtoken: ${NGROK_AUTHTOKEN}
+tunnels:
+  backend:
+    addr: backend:3000
+    proto: http
+    schemes: [https]
+  miniapp:
+    addr: miniapp:5173
+    proto: http
+    schemes: [https]

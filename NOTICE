@@ -1,0 +1,13 @@
+TON Creator Subscriptions
+Copyright (C) 2025 Contributors
+
+This project includes code adapted from the following open-source projects:
+
+1. ton-blockchain/wallet-contract
+   - License: MIT
+   - Used in: contracts/subscription-plugin
+   - Original source: https://github.com/ton-blockchain/wallet-contract
+   - The subscription plugin logic is adapted from the wallet-contract repository.
+   - Original LICENSE file preserved in contracts/vendor/wallet-contract/LICENSE
+
+All other code in this repository is licensed under AGPL-3.0.

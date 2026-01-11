@@ -1,0 +1,172 @@
+#include "imports/stdlib.fc";
+
+;; PlanRegistry contract
+;; Stores subscription plans for creators
+;; Dictionary: creator_address -> plan_id -> plan_data
+
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    if (in_msg_body.slice_empty?()) {
+        throw(400);
+    }
+    
+    int op = in_msg_body~load_uint(32);
+    int query_id = in_msg_body~load_uint(64);
+    
+    if (op == 0x12345679) { ;; create_plan
+        var creator = in_msg_full~load_msg_addr();
+        int plan_id = in_msg_body~load_uint(32);
+        int price = in_msg_body~load_coins();
+        int period = in_msg_body~load_uint(32);
+        var splitter = in_msg_body~load_msg_addr();
+        slice metadata_hash = in_msg_body~load_bits(256);
+        int active = in_msg_body~load_bit();
+        
+        throw_unless(401, price > 0);
+        throw_unless(402, period > 0);
+        
+        ;; Load storage
+        slice ds = get_data().begin_parse();
+        var plans_dict = ds~load_dict();
+        if (plans_dict == null) {
+            plans_dict = new_dict();
+        }
+        
+        ;; Get or create creator's plan dictionary
+        var creator_dict = plans_dict~dict_get?(creator);
+        if (creator_dict == null) {
+            creator_dict = new_dict();
+        }
+        
+        ;; Create plan cell
+        var plan_cell = begin_cell()
+            .store_coins(price)
+            .store_uint(period, 32)
+            .store_slice(splitter)
+            .store_bits(metadata_hash)
+            .store_bit(active)
+        .end_cell();
+        
+        ;; Store plan
+        creator_dict~dict_set(plan_id, plan_cell);
+        plans_dict~dict_set(creator, creator_dict);
+        
+        ;; Save storage
+        set_data(begin_cell().store_dict(plans_dict).end_cell());
+        return ();
+    }
+    
+    if (op == 0x1234567a) { ;; update_plan
+        var creator = in_msg_full~load_msg_addr();
+        int plan_id = in_msg_body~load_uint(32);
+        int new_price = in_msg_body~load_coins();
+        int new_period = in_msg_body~load_uint(32);
+        var new_splitter = in_msg_body~load_msg_addr();
+        slice new_metadata_hash = in_msg_body~load_bits(256);
+        int new_active = in_msg_body~load_bit();
+        
+        slice ds = get_data().begin_parse();
+        var plans_dict = ds~load_dict();
+        if (plans_dict == null) {
+            throw(404);
+        }
+        
+        var creator_dict = plans_dict~dict_get?(creator);
+        if (creator_dict == null) {
+            throw(404);
+        }
+        
+        var plan_cell = creator_dict~dict_get?(plan_id);
+        if (plan_cell == null) {
+            throw(404);
+        }
+        
+        var updated_plan = begin_cell()
+            .store_coins(new_price)
+            .store_uint(new_period, 32)
+            .store_slice(new_splitter)
+            .store_bits(new_metadata_hash)
+            .store_bit(new_active)
+        .end_cell();
+        
+        creator_dict~dict_set(plan_id, updated_plan);
+        plans_dict~dict_set(creator, creator_dict);
+        
+        set_data(begin_cell().store_dict(plans_dict).end_cell());
+        return ();
+    }
+    
+    if (op == 0x1234567b) { ;; set_plan_active
+        var creator = in_msg_full~load_msg_addr();
+        int plan_id = in_msg_body~load_uint(32);
+        int active = in_msg_body~load_bit();
+        
+        slice ds = get_data().begin_parse();
+        var plans_dict = ds~load_dict();
+        if (plans_dict == null) {
+            throw(404);
+        }
+        
+        var creator_dict = plans_dict~dict_get?(creator);
+        if (creator_dict == null) {
+            throw(404);
+        }
+        
+        var plan_cell = creator_dict~dict_get?(plan_id);
+        if (plan_cell == null) {
+            throw(404);
+        }
+        
+        slice plan_slice = plan_cell.begin_parse();
+        int price = plan_slice~load_coins();
+        int period = plan_slice~load_uint(32);
+        var splitter = plan_slice~load_msg_addr();
+        slice metadata_hash = plan_slice~load_bits(256);
+        
+        var updated_plan = begin_cell()
+            .store_coins(price)
+            .store_uint(period, 32)
+            .store_slice(splitter)
+            .store_bits(metadata_hash)
+            .store_bit(active)
+        .end_cell();
+        
+        creator_dict~dict_set(plan_id, updated_plan);
+        plans_dict~dict_set(creator, creator_dict);
+        
+        set_data(begin_cell().store_dict(plans_dict).end_cell());
+        return ();
+    }
+    
+    throw(405);
+}
+
+() recv_external(int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    throw(406);
+}
+
+(cell) get_plan(slice creator, int plan_id) method_id {
+    slice ds = get_data().begin_parse();
+    var plans_dict = ds~load_dict();
+    if (plans_dict == null) {
+        return null();
+    }
+    
+    var creator_dict = plans_dict~dict_get?(creator);
+    if (creator_dict == null) {
+        return null();
+    }
+    
+    var plan_cell = creator_dict~dict_get?(plan_id);
+    return plan_cell;
+}
+
+(cell) get_plans(slice creator) method_id {
+    slice ds = get_data().begin_parse();
+    var plans_dict = ds~load_dict();
+    if (plans_dict == null) {
+        return null();
+    }
+    
+    var creator_dict = plans_dict~dict_get?(creator);
+    return creator_dict;
+}

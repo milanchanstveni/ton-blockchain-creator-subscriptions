@@ -1,0 +1,144 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: ton-subscriptions-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-ton_subscriptions}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-ton_subscriptions}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - ton-subscriptions
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: apps/backend/Dockerfile
+    container_name: ton-subscriptions-backend
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - DATABASE_URL=postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-ton_subscriptions}
+      - POSTGRES_USER=${POSTGRES_USER:-postgres}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-postgres}
+      - POSTGRES_DB=${POSTGRES_DB:-ton_subscriptions}
+      - BACKEND_PORT=3000
+      - JWT_SECRET=${JWT_SECRET:-change-me-in-production-use-strong-random-secret}
+      - JWT_EXPIRES_IN=${JWT_EXPIRES_IN:-7d}
+      - TON_NETWORK=${TON_NETWORK:-testnet}
+      - TON_API_KEY=${TON_API_KEY:-}
+      - TON_API_URL=${TON_API_URL:-https://testnet.toncenter.com/api/v2}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_BOT_WEBHOOK_URL=${TELEGRAM_BOT_WEBHOOK_URL:-}
+      - BACKEND_URL=${BACKEND_URL:-http://localhost:3000}
+      - MINI_APP_URL=${MINI_APP_URL:-http://localhost:5173}
+      - TON_CONNECT_MANIFEST_URL=${TON_CONNECT_MANIFEST_URL:-http://localhost:3000/.well-known/tonconnect.json}
+      - AUTOPAY_SCHEDULER_INTERVAL_MINUTES=${AUTOPAY_SCHEDULER_INTERVAL_MINUTES:-10}
+      - AUTOPAY_LEAD_TIME_MINUTES=${AUTOPAY_LEAD_TIME_MINUTES:-5}
+      - SUBSCRIPTION_GRACE_PERIOD_HOURS=${SUBSCRIPTION_GRACE_PERIOD_HOURS:-48}
+      - PLATFORM_FEE_ADDRESS=${PLATFORM_FEE_ADDRESS:-}
+      - PLATFORM_FEE_BPS=${PLATFORM_FEE_BPS:-0}
+    ports:
+      - "${BACKEND_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - backend_node_modules:/app/node_modules
+    networks:
+      - ton-subscriptions
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://localhost:3000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  bot:
+    build:
+      context: .
+      dockerfile: apps/bot/Dockerfile
+    container_name: ton-subscriptions-bot
+    environment:
+      - NODE_ENV=${NODE_ENV:-production}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_BOT_WEBHOOK_URL=${TELEGRAM_BOT_WEBHOOK_URL:-}
+      - TELEGRAM_BOT_WEBHOOK_SECRET=${TELEGRAM_BOT_WEBHOOK_SECRET:-}
+      - BACKEND_URL=http://backend:3000
+      - MINI_APP_URL=${MINI_APP_URL:-http://localhost:5173}
+    depends_on:
+      backend:
+        condition: service_healthy
+    volumes:
+      - bot_node_modules:/app/node_modules
+    networks:
+      - ton-subscriptions
+    restart: unless-stopped
+
+  miniapp:
+    build:
+      context: .
+      dockerfile: apps/miniapp/Dockerfile
+    container_name: ton-subscriptions-miniapp
+    environment:
+      - VITE_BACKEND_URL=${BACKEND_URL:-http://localhost:3000}
+      - VITE_TON_CONNECT_MANIFEST_URL=${TON_CONNECT_MANIFEST_URL:-http://localhost:3000/.well-known/tonconnect.json}
+    ports:
+      - "${MINI_APP_PORT:-5173}:5173"
+    volumes:
+      - miniapp_node_modules:/app/node_modules
+    networks:
+      - ton-subscriptions
+    restart: unless-stopped
+
+  # Optional: ngrok for dev tunneling (requires NGROK_AUTHTOKEN)
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: ton-subscriptions-ngrok
+    profiles:
+      - dev-tunnel
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN:-}
+    volumes:
+      - ./infra/ngrok/ngrok.yml:/etc/ngrok.yml:ro
+    command: start --all --config /etc/ngrok.yml
+    networks:
+      - ton-subscriptions
+    depends_on:
+      - backend
+      - miniapp
+    restart: unless-stopped
+
+  # Optional: cloudflared (OSS alternative to ngrok)
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: ton-subscriptions-cloudflared
+    profiles:
+      - dev-tunnel
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARED_TOKEN:-}
+    networks:
+      - ton-subscriptions
+    depends_on:
+      - backend
+      - miniapp
+    restart: unless-stopped
+
+networks:
+  ton-subscriptions:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  backend_node_modules:
+  bot_node_modules:
+  miniapp_node_modules:

@@ -1,0 +1,131 @@
+#include "imports/stdlib.fc";
+
+;; RevenueSplitter contract
+;; Distributes received TON to multiple recipients based on basis points (bps)
+;; Max 10 recipients, bps sum must equal 10000
+
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    if (in_msg_body.slice_empty?()) {
+        ;; Receive TON - distribute immediately
+        int total_bps = 10000;
+        
+        ;; Load storage
+        slice ds = get_data().begin_parse();
+        var owner = ds~load_msg_addr();
+        int recipient_count = ds~load_uint(8);
+        var platform_cell = ds~load_ref();
+        var recipients_cell = ds~load_ref();
+        
+        ;; Parse platform fee
+        slice platform_slice = platform_cell.begin_parse();
+        int platform_fee_bps = platform_slice~load_uint(16);
+        slice platform_addr = null();
+        if (platform_slice.slice_bits?() >= 267) {
+            platform_addr = platform_slice~load_msg_addr();
+        }
+        
+        ;; Distribute to recipients
+        slice recipients_slice = recipients_cell.begin_parse();
+        int i = 0;
+        int remaining = msg_value;
+        
+        while (i < recipient_count) {
+            var recipient_addr = recipients_slice~load_msg_addr();
+            int recipient_bps = recipients_slice~load_uint(16);
+            int share = muldiv(msg_value, recipient_bps, total_bps);
+            if (share > 0) {
+                send_raw_message(
+                    begin_cell()
+                        .store_uint(0x18, 6)
+                        .store_slice(recipient_addr)
+                        .store_coins(share)
+                        .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                    .end_cell(),
+                    1
+                );
+                remaining = remaining - share;
+            }
+            i = i + 1;
+        }
+        
+        ;; Platform fee
+        if (platform_fee_bps > 0 & platform_addr.preload_uint(2) == 2) {
+            int platform_share = muldiv(msg_value, platform_fee_bps, total_bps);
+            if (platform_share > 0) {
+                send_raw_message(
+                    begin_cell()
+                        .store_uint(0x18, 6)
+                        .store_slice(platform_addr)
+                        .store_coins(platform_share)
+                        .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1)
+                    .end_cell(),
+                    1
+                );
+                remaining = remaining - platform_share;
+            }
+        }
+        
+        return ();
+    }
+    
+    int op = in_msg_body~load_uint(32);
+    int query_id = in_msg_body~load_uint(64);
+    
+    if (op == 0x12345678) { ;; update_recipients
+        slice ds = get_data().begin_parse();
+        var owner = ds~load_msg_addr();
+        throw_unless(401, equal_slices(in_msg_full~load_msg_addr(), owner));
+        
+        int new_count = in_msg_body~load_uint(8);
+        throw_unless(402, new_count <= 10);
+        throw_unless(403, new_count > 0);
+        
+        var new_recipients_cell = in_msg_body~load_ref();
+        slice new_recipients = new_recipients_cell.begin_parse();
+        
+        int total_bps = 0;
+        int i = 0;
+        while (i < new_count) {
+            var addr = new_recipients~load_msg_addr();
+            int bps = new_recipients~load_uint(16);
+            throw_unless(404, bps >= 0);
+            throw_unless(405, bps <= 10000);
+            total_bps = total_bps + bps;
+            i = i + 1;
+        }
+        throw_unless(403, total_bps == 10000);
+        
+        ;; Update storage
+        var platform_cell = ds~load_ref();
+        set_data(
+            begin_cell()
+                .store_slice(owner)
+                .store_uint(new_count, 8)
+                .store_ref(platform_cell)
+                .store_ref(new_recipients_cell)
+            .end_cell()
+        );
+        return ();
+    }
+    
+    throw(405);
+}
+
+() recv_external(int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    throw(406);
+}
+
+slice get_owner() method_id {
+    slice ds = get_data().begin_parse();
+    return ds~load_msg_addr();
+}
+
+(int, cell) get_recipients() method_id {
+    slice ds = get_data().begin_parse();
+    var owner = ds~load_msg_addr();
+    int count = ds~load_uint(8);
+    var platform_cell = ds~load_ref();
+    var recipients_cell = ds~load_ref();
+    
+    return (count, recipients_cell);
+}

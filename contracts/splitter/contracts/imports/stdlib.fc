@@ -1,0 +1,13 @@
+;; Standard library functions for FunC
+
+int min(int a, int b) inline {
+  return (a < b) * a + (a >= b) * b;
+}
+
+int max(int a, int b) inline {
+  return (a > b) * a + (a <= b) * b;
+}
+
+int muldiv(int a, int b, int c) inline {
+  return (a * b) / c;
+}

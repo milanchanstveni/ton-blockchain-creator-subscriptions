@@ -1,0 +1,158 @@
+#include "imports/stdlib.fc";
+
+;; SubscriptionPlugin for TON Creator Subscriptions
+;; Adapted from ton-blockchain/wallet-contract (MIT License)
+;;
+;; This plugin enables automatic recurring payments from Wallet V4
+;; to a RevenueSplitter address.
+
+() recv_internal(int my_balance, int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    if (in_msg_body.slice_empty?()) {
+        throw(400);
+    }
+    
+    int op = in_msg_body~load_uint(32);
+    int query_id = in_msg_body~load_uint(64);
+    
+    if (op == 0x1234567c) { ;; charge
+        ;; Load storage
+        slice ds = get_data().begin_parse();
+        var owner = ds~load_msg_addr();
+        var beneficiary = ds~load_msg_addr();
+        int amount = ds~load_coins();
+        int period = ds~load_uint(32);
+        int timeout = ds~load_uint(32);
+        int last_payment_time = ds~load_uint(64);
+        int active = ds~load_bit();
+        
+        throw_unless(401, active); ;; Must be active
+        
+        ;; Check if period has passed
+        int now = now();
+        int time_since_last = now - last_payment_time;
+        throw_unless(402, time_since_last >= period); ;; Cannot charge too frequently
+        
+        ;; Send payment to beneficiary (RevenueSplitter)
+        send_raw_message(
+            begin_cell()
+                .store_uint(0x18, 6) ;; bounceable
+                .store_slice(beneficiary)
+                .store_coins(amount)
+                .store_uint(0, 1 + 4 + 4 + 64 + 32 + 1 + 1) ;; no body
+            .end_cell(),
+            1
+        );
+        
+        ;; Update last payment time
+        set_data(
+            begin_cell()
+                .store_slice(owner)
+                .store_slice(beneficiary)
+                .store_coins(amount)
+                .store_uint(period, 32)
+                .store_uint(timeout, 32)
+                .store_uint(now, 64)
+                .store_bit(active)
+            .end_cell()
+        );
+        
+        return ();
+    }
+    
+    if (op == 0x1234567d) { ;; cancel
+        slice ds = get_data().begin_parse();
+        var owner = ds~load_msg_addr();
+        var beneficiary = ds~load_msg_addr();
+        int amount = ds~load_coins();
+        int period = ds~load_uint(32);
+        int timeout = ds~load_uint(32);
+        int last_payment_time = ds~load_uint(64);
+        
+        ;; Verify sender is owner
+        throw_unless(403, equal_slices(in_msg_full~load_msg_addr(), owner));
+        
+        ;; Deactivate
+        set_data(
+            begin_cell()
+                .store_slice(owner)
+                .store_slice(beneficiary)
+                .store_coins(amount)
+                .store_uint(period, 32)
+                .store_uint(timeout, 32)
+                .store_uint(last_payment_time, 64)
+                .store_bit(0) ;; inactive
+            .end_cell()
+        );
+        
+        return ();
+    }
+    
+    throw(405);
+}
+
+() recv_external(int msg_value, cell in_msg_full, slice in_msg_body) impure {
+    ;; External messages trigger charge (from backend scheduler)
+    if (in_msg_body.slice_empty?()) {
+        throw(400);
+    }
+    
+    int op = in_msg_body~load_uint(32);
+    
+    if (op == 0x1234567c) { ;; charge
+        ;; Load storage
+        slice ds = get_data().begin_parse();
+        var owner = ds~load_msg_addr();
+        var beneficiary = ds~load_msg_addr();
+        int amount = ds~load_coins();
+        int period = ds~load_uint(32);
+        int timeout = ds~load_uint(32);
+        int last_payment_time = ds~load_uint(64);
+        int active = ds~load_bit();
+        
+        throw_unless(401, active);
+        
+        int now = now();
+        int time_since_last = now - last_payment_time;
+        throw_unless(402, time_since_last >= period);
+        
+        ;; Note: In Wallet V4 plugin system, the wallet handles the actual transfer
+        ;; This contract just updates state. The wallet will call back to transfer funds.
+        
+        ;; Update last payment time
+        set_data(
+            begin_cell()
+                .store_slice(owner)
+                .store_slice(beneficiary)
+                .store_coins(amount)
+                .store_uint(period, 32)
+                .store_uint(timeout, 32)
+                .store_uint(now, 64)
+                .store_bit(active)
+            .end_cell()
+        );
+        
+        return ();
+    }
+    
+    throw(406);
+}
+
+;; Getters
+(int, int, int, int) get_subscription_info() method_id {
+    slice ds = get_data().begin_parse();
+    var owner = ds~load_msg_addr();
+    var beneficiary = ds~load_msg_addr();
+    int amount = ds~load_coins();
+    int period = ds~load_uint(32);
+    int timeout = ds~load_uint(32);
+    int last_payment_time = ds~load_uint(64);
+    int active = ds~load_bit();
+    
+    return (amount, period, last_payment_time, active ? 1 : 0);
+}
+
+slice get_beneficiary() method_id {
+    slice ds = get_data().begin_parse();
+    var owner = ds~load_msg_addr();
+    return ds~load_msg_addr(); ;; beneficiary
+}

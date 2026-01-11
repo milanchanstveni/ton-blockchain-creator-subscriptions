@@ -1,0 +1,100 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Creator {
+  wallet      String   @id
+  createdAt   DateTime @default(now())
+  
+  plans       Plan[]
+  telegramGate TelegramGate?
+}
+
+model Plan {
+  creatorWallet  String
+  planId         Int
+  price          String   // Store as string to handle bigint
+  periodSeconds  Int
+  splitterWallet String
+  metadataHash   String   @db.VarChar(64)
+  active         Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  
+  creator        Creator  @relation(fields: [creatorWallet], references: [wallet], onDelete: Cascade)
+  splits         Split[]
+  subscriptions  Subscription[]
+  payments       Payment[]
+  
+  @@unique([creatorWallet, planId])
+  @@index([creatorWallet])
+}
+
+model Split {
+  creatorWallet  String
+  planId         Int
+  recipientWallet String
+  bps            Int      // basis points (0-10000)
+  
+  plan           Plan     @relation(fields: [creatorWallet, planId], references: [creatorWallet, planId], onDelete: Cascade)
+  
+  @@unique([creatorWallet, planId, recipientWallet])
+  @@index([creatorWallet, planId])
+}
+
+model Subscription {
+  creatorWallet   String
+  planId         Int
+  subscriberWallet String
+  status         String   @db.VarChar(20) // ACTIVE, GRACE, EXPIRED, CANCELED
+  currentStart    DateTime
+  currentEnd      DateTime
+  nextChargeAt   DateTime?
+  pluginAddress   String?  @db.VarChar(48)
+  lastChargeTx   String?   @db.VarChar(64)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  plan            Plan     @relation(fields: [creatorWallet, planId], references: [creatorWallet, planId], onDelete: Cascade)
+  
+  @@unique([creatorWallet, planId, subscriberWallet])
+  @@index([creatorWallet, planId])
+  @@index([subscriberWallet])
+  @@index([status])
+  @@index([nextChargeAt])
+}
+
+model Payment {
+  txHash          String   @id @db.VarChar(64)
+  creatorWallet   String
+  planId          Int
+  subscriberWallet String
+  amount          String   // Store as string to handle bigint
+  timestamp       DateTime
+  kind            String   @db.VarChar(20) // manual, autopay
+  rawPayload      Json
+  
+  plan            Plan     @relation(fields: [creatorWallet, planId], references: [creatorWallet, planId], onDelete: Cascade)
+  
+  @@index([creatorWallet, planId])
+  @@index([subscriberWallet])
+  @@index([timestamp])
+}
+
+model TelegramGate {
+  creatorWallet    String   @id
+  channelId        String
+  botAdminVerified Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  creator          Creator  @relation(fields: [creatorWallet], references: [wallet], onDelete: Cascade)
+}
